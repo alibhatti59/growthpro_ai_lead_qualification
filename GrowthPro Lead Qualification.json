@@ -1,0 +1,275 @@
+{
+  "name": "GrowthPro Lead Qualification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "bc260f29-23d2-4a8d-887d-3ded9ad41736",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -256,
+        -160
+      ],
+      "id": "3293e7ed-14da-4df4-a898-40ea5252f66d",
+      "name": "Webhook",
+      "webhookId": "bc260f29-23d2-4a8d-887d-3ded9ad41736"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Read the lead (GHL data arrives under \"body\")\nconst data = $json.body || $json;\n\n// 2. Clean each value (the words \"null\", \"undefined\", \"n/a\" count as empty)\nconst clean = (v) => {\n  const s = (v ?? '').toString().trim();\n  return ['null', 'undefined', 'n/a', 'none', '-'].includes(s.toLowerCase()) ? '' : s;\n};\nconst fullName = clean(data.full_name);\nconst email = clean(data.email).toLowerCase();\nconst company = clean(data.company_name);\nconst budgetText = clean(data.monthly_budget).replace(/[$,\\s]/g, '');\nconst budget = budgetText === '' ? NaN : Number(budgetText);\n\n// 3. Look for problems\nconst problems = [];\nif (!fullName) problems.push('Missing full name');\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) problems.push('Missing or invalid email');\nif (!company) problems.push('Missing company name');\nif (!Number.isFinite(budget) || budget < 0) problems.push('Missing or invalid budget');\n\n// 4. Apply the rules\nlet status;\nif (problems.length > 0) status = 'Needs Review';\nelse if (budget > 2000) status = 'High Priority';\nelse if (budget >= 500) status = 'Medium Priority';\nelse status = 'Low Priority';\n\nconst tags = {\n  'High Priority': 'lead-high-priority',\n  'Medium Priority': 'lead-medium-priority',\n  'Low Priority': 'lead-low-priority',\n  'Needs Review': 'lead-needs-review'\n};\n\n// 5. Send the result onward\nreturn {\n  json: {\n    contact_id: clean(data.contact_id),\n    full_name: fullName,\n    email: email,\n    phone: clean(data.phone),\n    company_name: company,\n    website_url: clean(data.website_url),\n    monthly_budget: Number.isFinite(budget) ? budget : null,\n    required_services: clean(data.required_services),\n    business_description: clean(data.business_description),\n    qualification_status: status,\n    tag: tags[status],\n    problems: problems.join('; ')\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -32,
+        -160
+      ],
+      "id": "44d4758c-179b-4fbf-b1e5-f5f72f35f907",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contact_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"customFields\": [\n    { \"id\": \"byzEByDd9sLkTF9jzqdE\", \"field_value\": \"{{ $json.qualification_status }}\" }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        192,
+        -160
+      ],
+      "id": "d0c59401-aef9-4f8d-aff5-f5cfd5f0af02",
+      "name": "Update Contact in GHL",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pcxi2ggpkMtcV7Lw",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Code in JavaScript').item.json.contact_id }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\"{{ $('Code in JavaScript').item.json.tag }}\"]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        640,
+        -160
+      ],
+      "id": "43b70d1a-6644-4911-a4c3-e9e29ae32987",
+      "name": "Add Tag in GHL",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pcxi2ggpkMtcV7Lw",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const lead = $('Code in JavaScript').item.json;\nconst goodLead = ['High Priority', 'Medium Priority'].includes(lead.qualification_status);\nreturn {\n  json: {\n    pipelineId: 'xhVr6ZD8wdUjGVl2Lkjm',\n    locationId: 'nowgd5Up8d9kDgTGLqab',\n    name: (lead.company_name || lead.full_name || 'New Lead') + ' - ' + (lead.required_services || 'Inquiry'),\n    pipelineStageId: goodLead ? '8896a469-3fba-47ac-a777-2b8c80aa8b40' : 'cfb0eb02-6c08-4b1b-8a5b-4a3d9e1bfeee',\n    status: 'open',\n    contactId: lead.contact_id,\n    monetaryValue: lead.monthly_budget || 0\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        -160
+      ],
+      "id": "bc53a653-7c9d-40fa-8e9e-6a6690c66008",
+      "name": "Prepare Opportunity"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/opportunities/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1088,
+        -160
+      ],
+      "id": "ba6ef8f2-08c1-47f8-9524-9f1fff9b8ac4",
+      "name": "Create Opportunity in GHL",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pcxi2ggpkMtcV7Lw",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Code in JavaScript').item.json.contact_id }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ tags: ['lead-high-priority','lead-medium-priority','lead-low-priority','lead-needs-review'].filter(t => t !== $('Code in JavaScript').item.json.tag) }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        416,
+        -160
+      ],
+      "id": "20c9d3d7-711b-461b-b03a-6c59beb45d0a",
+      "name": "Remove Old Priority Tags",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pcxi2ggpkMtcV7Lw",
+          "name": "Header Auth account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Update Contact in GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Contact in GHL": {
+      "main": [
+        [
+          {
+            "node": "Remove Old Priority Tags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Tag in GHL": {
+      "main": [
+        [
+          {
+            "node": "Prepare Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Create Opportunity in GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Old Priority Tags": {
+      "main": [
+        [
+          {
+            "node": "Add Tag in GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "OlrgUc118UNtCVsW",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "37846b8e-4f61-4449-8852-6554ce972e8c",
+  "meta": {
+    "instanceId": "5ea4253af3a493ae1d19973617f91d47002a30ca9eaaf77951dfc4941b881a08"
+  },
+  "nodeGroups": [],
+  "id": "SB7xLvAexUfKVFNR",
+  "tags": []
+}
